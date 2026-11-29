@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+
+database.db
+database.db-shm
+database.db-wal
+
+static/voice_notes/*
+static/profile_pics/*
+static/chat_images/*
+
+SecureChat Mobile/
