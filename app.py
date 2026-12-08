@@ -124,7 +124,7 @@ def _api_claimed_username_for_endpoint():
         "api_users", "api_delete_contact", "api_block_user", "api_unblock_user",
         "api_check_blocked", "api_restore_contact", "api_search_users",
         "api_upload_profile_pic", "api_remove_profile_pic",
-        "api_device_access_owner_requests", "api_get_e2ee_device_keys",
+        "api_device_access_owner_requests",
         "api_recovery_generate", "api_recovery_view",
     }
     if endpoint in path_user:
@@ -4212,3 +4212,4 @@ if __name__ == "__main__":
         debug=False
     )
     
+
