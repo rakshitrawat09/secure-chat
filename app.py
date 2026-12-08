@@ -1143,14 +1143,37 @@ def api_register():
         })
 
     except sqlite3.IntegrityError:
+        # Roll back the whole registration transaction before deciding which
+        # constraint failed. Do not label every integrity error as a duplicate
+        # username: check the users table specifically.
+        conn.rollback()
+        existing_user = conn.execute(
+            "SELECT 1 FROM users WHERE username=? LIMIT 1",
+            (username,)
+        ).fetchone()
 
+        if existing_user:
+            return jsonify({
+                "success": False,
+                "message": "Username already exists",
+                "error_code": "USERNAME_EXISTS"
+            }), 409
+
+        app.logger.exception("Registration failed due to a database integrity error")
         return jsonify({
             "success": False,
-            "message": "Username already exists"
-        })
+            "message": "Account could not be created because of a database constraint. Please try again."
+        }), 500
+
+    except Exception:
+        conn.rollback()
+        app.logger.exception("Unexpected error during mobile account registration")
+        return jsonify({
+            "success": False,
+            "message": "Account creation could not be completed. Please try logging in before registering again."
+        }), 500
 
     finally:
-
         conn.close()
 
 
