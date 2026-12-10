@@ -2433,24 +2433,56 @@ def api_device_security_setup():
     now = time.time()
     password_hash = generate_password_hash(key_password, method=DEVICE_KEY_HASH_SCHEME)
 
+    # Create the first one-time Secret Device Key at setup time.
+    # This prevents Device Security from being enabled with no active key.
+    access_key = _format_device_access_key()
+    active_key_hash = generate_password_hash(
+        access_key,
+        method=DEVICE_KEY_HASH_SCHEME
+    )
+    active_key_salt, active_key_ciphertext = _encrypt_device_access_key(
+        access_key,
+        key_password
+    )
+
     if security is None:
         conn.execute(
             """
             INSERT INTO account_security
             (username, enabled, key_password_hash, active_key_hash,
              active_key_salt, active_key_ciphertext, created_at, updated_at)
-            VALUES (?, 1, ?, NULL, NULL, NULL, ?, ?)
+            VALUES (?, 1, ?, ?, ?, ?, ?, ?)
             """,
-            (username, password_hash, now, now)
+            (
+                username,
+                password_hash,
+                active_key_hash,
+                active_key_salt,
+                active_key_ciphertext,
+                now,
+                now
+            )
         )
     else:
         conn.execute(
             """
             UPDATE account_security
-            SET enabled=1, key_password_hash=?, updated_at=?
+            SET enabled=1,
+                key_password_hash=?,
+                active_key_hash=?,
+                active_key_salt=?,
+                active_key_ciphertext=?,
+                updated_at=?
             WHERE username=?
             """,
-            (password_hash, now, username)
+            (
+                password_hash,
+                active_key_hash,
+                active_key_salt,
+                active_key_ciphertext,
+                now,
+                username
+            )
         )
 
     conn.commit()
@@ -2458,7 +2490,8 @@ def api_device_security_setup():
 
     return jsonify({
         "success": True,
-        "message": "Device security enabled"
+        "key": access_key,
+        "message": "Device security enabled and the first Secret Device Key was generated"
     })
 
 
@@ -2644,6 +2677,29 @@ def api_device_access_verify_key():
         conn.close()
         return jsonify({"success": False, "message": "Invalid login challenge"}), 400
 
+    # If the same device retries after the server accepted its key but the
+    # response was interrupted, return the existing approval request. Do not
+    # consume the one-time key twice or incorrectly report that no key exists.
+    if challenge["status"] == "approval_pending":
+        cur.execute(
+            """
+            SELECT request_id
+            FROM device_login_requests
+            WHERE challenge_id=? AND username=? AND device_id=? AND status='pending'
+            LIMIT 1
+            """,
+            (challenge_id, username, device_id)
+        )
+        pending_request = cur.fetchone()
+        if pending_request:
+            conn.close()
+            return jsonify({
+                "success": True,
+                "approval_pending": True,
+                "request_id": pending_request["request_id"],
+                "message": "Secret key was already accepted. Waiting for account owner approval."
+            })
+
     if challenge["status"] != "key_required" or time.time() - challenge["created_at"] > DEVICE_LOGIN_CHALLENGE_SECONDS:
         conn.close()
         return jsonify({"success": False, "message": "This login request has expired"}), 410
@@ -2661,7 +2717,14 @@ def api_device_access_verify_key():
     active_hash = security["active_key_hash"] if security else None
     if not security or not security["enabled"] or not active_hash:
         conn.close()
-        return jsonify({"success": False, "message": "No active device key is available"}), 403
+        return jsonify({
+            "success": False,
+            "message": (
+                "There is no unused Secret Device Key available. "
+                "Ask the account owner to generate a new key, then enter that new key."
+            ),
+            "requires_new_key": True
+        }), 403
 
     valid = check_password_hash(active_hash, secret_key)
     if not valid:
